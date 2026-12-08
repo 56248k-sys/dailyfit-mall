@@ -180,6 +180,21 @@ function readForm(form, product, section) {
   return { cols, rows: Object.fromEntries(Object.entries(raw.rows).map(([size, values]) => [size, values.map(Number)])) };
 }
 
+function matchesRejectedSubmission(entry, submission, section) {
+  // A rejected entry retains the submitted values, including entries saved by older versions.
+  const rejected = entry.submission;
+  if (entry.status !== "수정 요청" || !rejected || !submission) return false;
+  if (section === "model") {
+    return submission.height === rejected.height && submission.weight === rejected.weight && submission.size === rejected.size;
+  }
+  return submission.cols.length === rejected.cols.length &&
+    submission.cols.every((column, index) => column === rejected.cols[index]) &&
+    Object.entries(submission.rows).every(([size, values]) => {
+      const previous = rejected.rows[size];
+      return previous?.length === values.length && values.every((value, index) => value === previous[index]);
+    });
+}
+
 function render() {
   if (!ready) return;
   const product = products.find(item => item.id === productSelect.value);
@@ -200,6 +215,7 @@ function render() {
     <form novalidate>
       <fieldset ${editable ? "" : "disabled"}></fieldset>
       ${editable ? '<button class="primary" type="submit" data-request disabled>검수 요청</button>' : ""}
+      ${editable && entry.status === "수정 요청" ? '<p class="warning" role="status" data-resubmission-notice hidden>반려된 데이터를 수정한 후 검수를 요청해 주세요.</p>' : ""}
       ${reviewable ? `
         <label>반려 사유<textarea name="reason" rows="3"></textarea></label>
         <div class="actions">
@@ -213,7 +229,13 @@ function render() {
   else modelFields(form, product, value);
 
   function updateButtons() {
-    if (editable) form.querySelector("[data-request]").disabled = !readForm(form, product, section);
+    if (editable) {
+      const submission = readForm(form, product, section);
+      const unchanged = matchesRejectedSubmission(entry, submission, section);
+      const notice = form.querySelector("[data-resubmission-notice]");
+      if (notice) notice.hidden = !unchanged;
+      form.querySelector("[data-request]").disabled = !submission || unchanged;
+    }
     if (reviewable) form.querySelector('[data-action="reject"]').disabled = !form.elements.reason.value.trim();
   }
 
@@ -229,7 +251,7 @@ function render() {
     let next;
     if (action === "request" && canWrite(product, current)) {
       const submission = readForm(form, product, section);
-      if (!submission) return;
+      if (!submission || matchesRejectedSubmission(current, submission, section)) return;
       next = { ...current, status: "검수 대기", submission, reason: "" };
     } else if (action === "approve" && canReview(current) && current.submission) {
       next = { status: "검수 완료", approved: current.submission, submission: null, reason: "" };
